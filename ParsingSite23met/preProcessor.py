@@ -5,7 +5,7 @@ import re
 
 class PreProcessor:
 
-    def __init__(self, csv_file_path):
+    def __init__(self, csv_file_path, keep_all_price_units=False):
         self.__df = pd.read_csv(csv_file_path, index_col=0, dtype="unicode")
         self.__del_space()
         self.__df = self.__df.replace(
@@ -15,7 +15,7 @@ class PreProcessor:
         self.__preprocessing_extra_size_col()
         self.__process_steel_col()
         self.__process_gost_col()
-        self.__union_price_cols()
+        self.__union_price_cols(keep_all_price_units)
 
         self.__df = self.__df.replace(r"^\s*$", np.nan, regex=True)
         del self.__df["Доп. размер"]
@@ -128,7 +128,7 @@ class PreProcessor:
         for col in extracted_data.columns:
             self.__df[col] = extracted_data[col]
 
-    def __union_price_cols(self):
+    def __union_price_cols(self, keep_all_price_units):
         """
         Объединяет и обрабатывает колонки связанные с ценой.
         """
@@ -151,9 +151,10 @@ class PreProcessor:
         final_prices = stacked_prices.reset_index()
         final_prices.columns = ["original_index", "Категория_цены", "temp_price"]
 
-        final_prices = final_prices.drop_duplicates(
-            subset="original_index", keep="last"
-        )
+        if not keep_all_price_units:
+            final_prices = final_prices.drop_duplicates(
+                subset="original_index", keep="last"
+            )
 
         final_prices = final_prices.set_index("original_index")
 
@@ -177,17 +178,20 @@ class PreProcessor:
             extracted_data["Условие_цены"] if not extracted_data.empty else np.nan
         )
 
-        self.__df[PRICECOL] = self.__df[PRICECOL].apply(
-            lambda x: (
-                float(str(x).replace(" ", "").replace(",", "."))
-                if pd.notna(x)
-                else np.nan
-            )
+        normalized_price = (
+            self.__df[PRICECOL].astype("string")
+            .str.replace(r"\s+", "", regex=True)
+            .str.replace(",", ".", regex=False)
         )
+        self.__df[PRICECOL] = pd.to_numeric(normalized_price, errors="coerce").astype(float)
 
         self.__df["Категория_цены"] = self.__df["Категория_цены"].str.replace(
             "Цена, ", "", regex=False
         )
+        if keep_all_price_units:
+            self.__df["Категория_цены"] = self.__df["Категория_цены"].str.replace(
+                r" \[\d+\]$", "", regex=True
+            )
 
         self.__df.drop(
             columns=cols_with_price + ["temp_price"], inplace=True, errors="ignore"
@@ -339,7 +343,7 @@ class PreProcessor:
         """
         self.__df.rename(columns={"Сталь": "Материал"}, inplace=True)
         material_clean = (
-            self.__df["Материал"].str.lower().str.strip().fillna("не указан")
+            self.__df["Материал"].astype("string").str.lower().str.strip().fillna("не указан")
         )
 
         # --- Функция 1: Определяем тип материала ---

@@ -1,0 +1,30 @@
+services:
+  airflow:
+    build:
+      context: ./airflow
+    command: standalone
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__API__HOST: "0.0.0.0"
+      METAL_PYTHON: /opt/metal-venv/bin/python
+      METAL_PROJECT_DIR: /project
+      METAL_STATE_DIR: /opt/airflow/state
+      METAL_MODEL_DIR: /models
+      METAL_RETRAIN_SCHEDULE: "${METAL_RETRAIN_SCHEDULE:-0 3 * * *}"
+      METAL_MIN_SOURCE_COVERAGE: "${METAL_MIN_SOURCE_COVERAGE:-0.7}"
+      METAL_REQUEST_INTERVAL_SECONDS: "${METAL_REQUEST_INTERVAL_SECONDS:-15}"
+      METAL_CATBOOST_THREADS: "${METAL_CATBOOST_THREADS:-4}"
+    volumes:
+      - airflow_home:/opt/airflow
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./ml:/project/ml:ro
+      - ./ParsingSite23met:/project/ParsingSite23met:ro
+      - ./backend:/project/backend:ro
+      - ./backend/models:/models
+
+volumes:
+  airflow_home:

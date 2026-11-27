@@ -20,6 +20,7 @@ class ParserSite_23MET(Parser):
         proxy_list: list = None,
         max_rate: int = 1,
         time_period: int = 10,
+        data_dir: str = "23MET_DATA",
     ):
         """
         Args:
@@ -33,9 +34,8 @@ class ParserSite_23MET(Parser):
         self.__limiter = aiolimiter.AsyncLimiter(
             max_rate=max_rate, time_period=time_period
         )
-        DIR_NAME = "23MET_DATA"
-        os.makedirs(DIR_NAME, exist_ok=True)
-        self._dir_path = os.path.join(os.getcwd(), DIR_NAME)
+        self._dir_path = os.path.abspath(data_dir)
+        os.makedirs(self._dir_path, exist_ok=True)
         self.__file_paths = None
         self.__unique_columns_name = None
 
@@ -131,8 +131,25 @@ class ParserSite_23MET(Parser):
                 tasks.append(task)
             await asyncio.gather(*tasks)
 
+    @staticmethod
+    def _table_columns(header, expand_prices: bool) -> list[str]:
+        columns = []
+        price_columns = {}
+        for column in header.find_all("th"):
+            name = column.get_text(strip=True)
+            if not expand_prices or not name.startswith("Цена, "):
+                columns.append(name)
+                continue
+            colspan = column.get("colspan", "1")
+            width = int(colspan) if colspan.isdecimal() else 1
+            for _ in range(max(width, 1)):
+                occurrence = price_columns.get(name, 0) + 1
+                price_columns[name] = occurrence
+                columns.append(name if occurrence == 1 else f"{name} [{occurrence}]")
+        return columns
+
     async def __get_one_site_unique_columns_name(
-        self, file_path: str
+        self, file_path: str, expand_prices: bool = False
     ) -> Union[None, set]:
         """
         Ищет уникальное название колонки для одного сайта(file_path)
@@ -149,15 +166,15 @@ class ParserSite_23MET(Parser):
             soup = BeautifulSoup(html, "lxml")
             tables = soup.find_all("table", "tablesorter")
             for table in tables:
-                table: BeautifulSoup
-                columns_name = table.find("thead").find_all("th")
-                for column_name in columns_name:
-                    unique_column_names.add(column_name.text)
+                header = table.find("thead")
+                if header is None:
+                    continue
+                unique_column_names.update(self._table_columns(header, expand_prices))
             return unique_column_names
         else:
             return None
 
-    async def __get_all_unique_columns_name(self) -> list:
+    async def __get_all_unique_columns_name(self, expand_prices: bool = False) -> list:
         """
         Возвращает список всех уникальных названий колонок со всех сайтов
         Returns:
@@ -173,12 +190,16 @@ class ParserSite_23MET(Parser):
 
         for file_path in self.__file_paths:
             tasks.append(
-                asyncio.create_task(self.__get_one_site_unique_columns_name(file_path))
+                asyncio.create_task(
+                    self.__get_one_site_unique_columns_name(file_path, expand_prices)
+                )
             )
         results = [result for result in await asyncio.gather(*tasks) if result]
-        return list({item for result in results for item in result})
+        return sorted({item for result in results for item in result})
 
-    async def _parsing_one_site(self, file_path: str) -> Union[None, dict]:
+    async def _parsing_one_site(
+        self, file_path: str, expand_prices: bool = False
+    ) -> Union[None, dict]:
         """
         Парсит 1 сайт(в file_path)
         Args:
@@ -193,7 +214,7 @@ class ParserSite_23MET(Parser):
             print(
                 "Переменная self.__unique_columns_name не была инициализирована. Инициализирую ее!"
             )
-            self.__unique_columns_name = await self.__get_all_unique_columns_name()
+            self.__unique_columns_name = await self.__get_all_unique_columns_name(expand_prices)
         for column_name in self.__unique_columns_name:
             data[column_name] = []
 
@@ -202,13 +223,17 @@ class ParserSite_23MET(Parser):
             tables = soup.find_all("table", "tablesorter")
 
             for table in tables:
-                table: BeautifulSoup
-                columns_name = [
-                    column.text for column in table.find("thead").find_all("th")
-                ]
-                trS_in_tbody = table.find("tbody").find_all("tr")
+                header, body = table.find("thead"), table.find("tbody")
+                if header is None or body is None:
+                    continue
+                columns_name = self._table_columns(header, expand_prices)
+                if not columns_name or len(columns_name) != len(set(columns_name)):
+                    continue
+                trS_in_tbody = body.find_all("tr")
                 for tr_in_tbody in trS_in_tbody:
                     tdS_in_tbody = tr_in_tbody.find_all("td")
+                    if len(tdS_in_tbody) < len(columns_name):
+                        continue
                     for column_name, td_in_tbody in zip(columns_name, tdS_in_tbody):
                         if td_in_tbody.text == "":
                             data[column_name].append(None)
@@ -233,20 +258,25 @@ class ParserSite_23MET(Parser):
         for file_path in self.__file_paths:
             os.remove(file_path)
 
-    async def parsing(self, with_save_result: bool = True) -> pd.DataFrame:
+    async def parsing(
+        self, with_save_result: bool = True, with_source: bool = False
+    ) -> pd.DataFrame:
         """
         Парсинг данных из сайтов.
         Args:
             with_save_result (bool, optional): Сохранить ли результат в csv файл?. Defaults to True.
+            with_source: Сохранить источник и все тарифы прайс-листа.
 
         Returns:
             pd.DataFrame: DataFrame - в котором храниться все спарщенные данные
         """
-        file_names = os.listdir(self._dir_path)
+        file_names = sorted(os.listdir(self._dir_path))
+        if with_source:
+            file_names = [name for name in file_names if name.endswith(".html")]
         self.__file_paths = [
             os.path.join(self._dir_path, file_name) for file_name in file_names
         ]
-        self.__unique_columns_name = await self.__get_all_unique_columns_name()
+        self.__unique_columns_name = await self.__get_all_unique_columns_name(with_source)
         data = dict()
         for column_name in self.__unique_columns_name:
             data[column_name] = []
@@ -254,7 +284,7 @@ class ParserSite_23MET(Parser):
         main_df = pd.DataFrame(data)
         tasks = []
         for file_path in self.__file_paths:
-            tasks.append(asyncio.create_task(self._parsing_one_site(file_path)))
+            tasks.append(asyncio.create_task(self._parsing_one_site(file_path, with_source)))
         results = await asyncio.gather(*tasks)
 
         sites_without_needing_data = []
@@ -264,7 +294,13 @@ class ParserSite_23MET(Parser):
                 sites_without_needing_data.append(self.__file_paths[index])
             else:
                 try:
-                    df_s[self.__file_paths[index]] = pd.DataFrame(data=result)
+                    file_path = self.__file_paths[index]
+                    frame = pd.DataFrame(data=result)
+                    if with_source:
+                        frame["source_slug"] = os.path.splitext(
+                            os.path.basename(file_path)
+                        )[0]
+                    df_s[file_path] = frame
                 except ValueError:
                     print("Не все масивы одной длинны тут:", self.__file_paths[index])
         files_not_parsing = [
@@ -281,7 +317,11 @@ class ParserSite_23MET(Parser):
                 ],
             )
 
+        if not df_s:
+            raise ValueError("В скачанных страницах не найдено ни одного прайс-листа")
         main_df = pd.concat(list(df_s.values()), ignore_index=True)
+        if main_df.empty:
+            raise ValueError("В скачанных прайс-листах не найдено строк с изделиями")
         main_df = main_df.sort_values(by="Наименование", ignore_index=True)
         if with_save_result:
             temp_file_path = os.path.join(self._dir_path, "result.csv")

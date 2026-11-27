@@ -2,3 +2,7 @@
 /.vscodeУЗ
 test.csv
 /test_files
+/pipeline-artifacts/
+/backend/models/model.active.cb
+/backend/models/.publish.lock
+/backend/models/.catboost-*

@@ -2,7 +2,7 @@ aiohttp
 aiohttp-cors
 numpy
 pandas
-catboost
+catboost==1.2.10
 pyarrow
 psycopg2-binary
 ollama

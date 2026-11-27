@@ -6,6 +6,25 @@ import pandas as pd
 from config import IMPORTANT_FEATURES, NUMERIC_FEATURES, CAT_FEATURES
 
 
+def prepare_input_data(df: pd.DataFrame) -> None:
+    """Приводит признаки к формату CatBoost, сохраняя остальные колонки."""
+    for feature in IMPORTANT_FEATURES:
+        if feature not in df.columns:
+            df[feature] = np.nan
+
+    for column in NUMERIC_FEATURES:
+        df[column] = pd.to_numeric(df[column], errors='coerce').replace(
+            [0, np.inf, -np.inf], np.nan
+        )
+
+    for column in CAT_FEATURES:
+        df[column] = (
+            df[column].astype('string').str.strip()
+            .replace(['nan', 'None', '', 'NaN'], pd.NA)
+            .fillna('отсутствует').astype(str)
+        )
+
+
 async def check_data_format(df: pd.DataFrame) -> bool:
     """
     Проверяет и приводит данные к необходимому формату для модели.
@@ -21,23 +40,7 @@ async def check_data_format(df: pd.DataFrame) -> bool:
         True если данные валидны, False в случае ошибки
     """
     try:
-        # Добавляем отсутствующие признаки
-        for feat in IMPORTANT_FEATURES:
-            if feat not in df.columns: 
-                df[feat] = np.nan
-        
-        # Обработка числовых признаков
-        for col in NUMERIC_FEATURES:
-            df[col] = pd.to_numeric(df[col], errors='coerce').replace(0, np.nan)
-        
-        # Обработка категориальных признаков
-        for col in CAT_FEATURES:
-            df[col] = (df[col]
-                       .fillna('отсутствует')
-                       .astype(str)
-                       .str.strip()
-                       .replace(['nan', 'None', '', 'NaN'], 'отсутствует'))
-        
+        prepare_input_data(df)
         return True
     except Exception as e:
         print(f"Ошибка валидации данных: {e}")

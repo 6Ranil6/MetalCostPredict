@@ -3,8 +3,10 @@ import pandas as pd
 import numpy as np
 from unittest.mock import MagicMock
 
-import app
 from app_db import hash_password
+from config import IMPORTANT_FEATURES
+from data_validation import check_data_format
+import model
 
 def test_hash_password():
     """
@@ -35,7 +37,7 @@ async def test_check_data_format_valid_inputs():
     }
     df = pd.DataFrame([test_data])
     
-    success = await app.check_data_format(df)
+    success = await check_data_format(df)
     
     assert success is True
     assert df['Размер_A'].iloc[0] == 12.5
@@ -56,7 +58,7 @@ async def test_check_data_format_invalid_numeric():
     }
     df = pd.DataFrame([test_data])
     
-    success = await app.check_data_format(df)
+    success = await check_data_format(df)
     
     assert success is True
     assert np.isnan(df['Размер_A'].iloc[0])
@@ -71,15 +73,15 @@ def test_get_model_predict_with_mock(monkeypatch):
     Проверяет, что логарифмированное предсказание корректно преобразуется функцией expm1.
     """
     mock_catboost = MagicMock()
-    
-    mock_catboost.predict.return_value = np.array([4.61512])
-    
-    # подменяем глобальный объект модели в модуле app на нашу заглушку
-    monkeypatch.setattr(app, "model", mock_catboost)
-    
-    df = pd.DataFrame([dict.fromkeys(app.IMPORTANT_FEATURES, 'отсутствует')])
-    
-    result = app.get_model_predict(df)
+    mock_catboost.feature_names_ = IMPORTANT_FEATURES
+    mock_catboost.predict.return_value = np.array([4.61512, -0.1])
+    monkeypatch.setattr(model, "load_local_model", lambda: None)
+    monkeypatch.setattr(model, "model", mock_catboost)
+
+    df = pd.DataFrame([dict.fromkeys(IMPORTANT_FEATURES, 'отсутствует')] * 2)
+
+    result = model.get_model_predict(df)
     
     mock_catboost.predict.assert_called_once()
     assert np.isclose(result[0], 100.0, atol=1e-3)
+    assert result[1] == 0
