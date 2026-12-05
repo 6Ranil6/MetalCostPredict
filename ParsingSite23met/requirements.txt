@@ -45,6 +45,7 @@ pure_eval
 pycparser
 Pygments
 PySocks
+PyYAML>=6
 python-dateutil
 pytz==2025.2
 pyzmq

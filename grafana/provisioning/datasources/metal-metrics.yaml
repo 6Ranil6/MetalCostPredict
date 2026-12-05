@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: Metal Metrics
+    uid: metal-metrics
+    type: postgres
+    access: proxy
+    url: metrics-db:5432
+    user: metal_metrics
+    jsonData:
+      database: metal_metrics
+      sslmode: disable
+      postgresVersion: 1600
+    secureJsonData:
+      password: $METAL_METRICS_PASSWORD
+    editable: false

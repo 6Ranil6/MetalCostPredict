@@ -1,4 +1,4 @@
-"""Шаги обучения и публикации CatBoost для Airflow."""
+"""Шаги обучения, оценки и публикации моделей для Airflow."""
 
 import argparse
 import fcntl
@@ -7,19 +7,30 @@ import logging
 import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
+from datetime import datetime, timezone
+from functools import partial
 from tempfile import NamedTemporaryFile
 
 from catboost import CatBoostRegressor
+import joblib
 import numpy as np
+import pandas as pd
 
 from config import CAT_FEATURES, IMPORTANT_FEATURES
 from model import ACTIVE_MODEL_NAME, BASE_MODEL_NAME, load_compatible_model, predict_prices
 from ml.price_data import (
-    PRICE, catboost_parameters, evaluate_predictions, load_offers, product_groups, sha256,
+    PRICE, catboost_parameters, evaluate_predictions, load_offers, price_metrics, product_groups, sha256,
+    validate_snapshot,
 )
-from ml.snapshots import ROOT, collect_snapshot
+from ml.model_methods import (
+    CATEGORY_MIN_FREQUENCY, LINEAR_PARAMS, MLP_PARAMS, RATES, SEEDS, TEXT_FEATURES,
+    TEXT_NGRAM_RANGE, fit_median, fit_tabular_regression, mask_observed_features,
+    predict_median, predict_tabular,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL_IDS = ("catboost", "linear_regression", "mlp", "median")
 
 
 LOGGER = logging.getLogger(__name__)
@@ -41,32 +52,23 @@ def write_json(path: Path, data: dict) -> None:
             temp_path.unlink(missing_ok=True)
 
 
-def version_snapshot(run_dir: Path, state_dir: Path) -> None:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    dvc = [sys.executable, "-m", "dvc"]
-    env = dict(os.environ, DVC_SITE_CACHE_DIR=str(state_dir.resolve() / "dvc-site-cache"),
-               DVC_NO_ANALYTICS="1")
-    if not (state_dir / ".dvc" / "config").is_file():
-        subprocess.run([*dvc, "init", "--no-scm"], cwd=state_dir, env=env, check=True)
-    relative_snapshot = (run_dir / "snapshot").resolve().relative_to(state_dir.resolve())
-    subprocess.run([*dvc, "add", str(relative_snapshot)], cwd=state_dir, env=env, check=True)
-
-
 def prepare_dataset(run_dir: Path) -> None:
-    snapshot = run_dir / "snapshot"
-    csv_path = snapshot / "data.csv"
-    metadata = read_json(snapshot / "metadata.json")
-    if sha256(csv_path) != metadata["sha256"]:
-        raise ValueError("Контрольная сумма снимка не совпала")
-    if metadata["source"] == "23met.ru":
-        min_coverage = float(os.getenv("METAL_MIN_SOURCE_COVERAGE", "0.7"))
-        if not 0 < min_coverage <= 1:
-            raise ValueError("METAL_MIN_SOURCE_COVERAGE должно быть в диапазоне (0, 1]")
-        coverage = len(metadata["sources_with_prices"]) / len(metadata["requested_urls"])
-        if coverage < min_coverage:
-            raise ValueError(f"Прайс-листы с ценами получены из {coverage:.1%} источников")
+    dataset_path = run_dir / "dataset.json"
+    snapshot_ids = read_json(dataset_path).get("snapshot_ids", []) if dataset_path.is_file() else []
+    snapshots = [run_dir / "historical_snapshots" / name for name in snapshot_ids[:-1]]
+    snapshots.append(run_dir / "snapshot")
+    dated = []
+    for snapshot in snapshots:
+        collected_at = validate_snapshot(snapshot).get("collected_at")
+        observed_at = pd.to_datetime(collected_at, utc=True).timestamp() if collected_at else float("-inf")
+        dated.append((observed_at, snapshot))
 
-    offers = load_offers(csv_path)
+    offers = pd.concat([
+        load_offers(snapshot / "data.csv", include_unpriced=True)
+        for _, snapshot in sorted(dated, key=lambda item: item[0])
+    ], ignore_index=True)
+    offers = offers.drop_duplicates(subset=IMPORTANT_FEATURES, keep="last")
+    offers = offers.loc[np.isfinite(offers[PRICE]) & offers[PRICE].gt(0)]
     holdout_mask = product_groups(offers).mod(5).eq(0)
     train = offers.loc[~holdout_mask]
     holdout = offers.loc[holdout_mask]
@@ -74,16 +76,33 @@ def prepare_dataset(run_dir: Path) -> None:
         raise ValueError(f"Мало данных для сравнения: train={len(train)}, holdout={len(holdout)}")
     train.to_csv(run_dir / "train.csv", index=False)
     holdout.to_csv(run_dir / "holdout.csv", index=False)
-    LOGGER.info("Разбиение по характеристикам изделия: train=%s, holdout=%s", len(train), len(holdout))
+    LOGGER.info("Снимков: %s. Разбиение по группам изделий: train=%s, holdout=%s", len(snapshots), len(train), len(holdout))
 
 
-def train_candidate(run_dir: Path) -> None:
+def train_model(run_dir: Path, model_id: str) -> None:
     train = load_offers(run_dir / "train.csv")
-    parameters = catboost_parameters()
-    candidate = CatBoostRegressor(**parameters)
-    candidate.fit(train[IMPORTANT_FEATURES], np.log1p(train[PRICE]), cat_features=CAT_FEATURES)
-    candidate.save_model(str(run_dir / "candidate.cb"))
-    write_json(run_dir / "training.json", {"rows": len(train), "parameters": parameters})
+    training = {"rows": len(train)}
+    if model_id == "catboost":
+        parameters = catboost_parameters()
+        candidate = CatBoostRegressor(**parameters)
+        candidate.fit(train[IMPORTANT_FEATURES], np.log1p(train[PRICE]), cat_features=CAT_FEATURES)
+        candidate.save_model(str(run_dir / "candidate.cb"))
+    else:
+        if model_id == "median":
+            parameters = {}
+            candidate = fit_median(train)
+        else:
+            parameters = LINEAR_PARAMS if model_id == "linear_regression" else MLP_PARAMS
+            candidate = fit_tabular_regression(train, model_id, catboost_parameters()["thread_count"])
+            training["preprocessing"] = {
+                "category_min_frequency": CATEGORY_MIN_FREQUENCY,
+                "tfidf_char_ngram_range": TEXT_NGRAM_RANGE,
+                "tfidf_feature_limits": TEXT_FEATURES,
+            }
+            if model_id == "mlp":
+                training["iterations"] = candidate.regressor_.named_steps["model"].n_iter_
+        joblib.dump(candidate, run_dir / "candidate.joblib")
+    write_json(run_dir / "training.json", {**training, "parameters": parameters})
 
 
 def current_path(models_dir: Path) -> Path:
@@ -93,37 +112,76 @@ def current_path(models_dir: Path) -> Path:
     return models_dir / BASE_MODEL_NAME
 
 
-def evaluate_candidate(run_dir: Path, models_dir: Path) -> None:
-    reference_path = current_path(models_dir)
-    reference_hash = sha256(reference_path)
-    candidate_path = run_dir / "candidate.cb"
-    candidate = load_compatible_model(candidate_path)
-    reference = load_compatible_model(reference_path)
-    if sha256(reference_path) != reference_hash:
-        raise RuntimeError("Действующая модель изменилась во время загрузки")
-
+def evaluate_model(run_dir: Path, models_dir: Path, model_id: str) -> None:
     holdout_path = run_dir / "holdout.csv"
     holdout = load_offers(holdout_path)
-    threads = int(os.getenv("METAL_CATBOOST_THREADS", "4"))
-    candidate_prices = predict_prices(candidate, holdout, threads)
-    reference_prices = predict_prices(reference, holdout, threads)
+    threads = catboost_parameters()["thread_count"]
+    if model_id == "catboost":
+        candidate_path = run_dir / "candidate.cb"
+        candidate = load_compatible_model(candidate_path)
+        predict = partial(predict_prices, candidate, thread_count=threads)
+    else:
+        candidate_path = run_dir / "candidate.joblib"
+        candidate = joblib.load(candidate_path)
+        predict = (
+            partial(predict_median, candidate)
+            if model_id == "median"
+            else partial(predict_tabular, candidate, threads=threads)
+        )
+
+    candidate_prices = predict(holdout)
     candidate_metrics = evaluate_predictions(holdout, candidate_prices)
-    reference_metrics = evaluate_predictions(holdout, reference_prices)
-    better = candidate_metrics["overall"]["rmsle"] < reference_metrics["overall"]["rmsle"]
+    dataset = read_json(run_dir / "dataset.json")
     report = {
+        "snapshot_id": dataset["snapshot_id"],
+        "snapshot_ids": dataset.get("snapshot_ids", [dataset["snapshot_id"]]),
         "snapshot": read_json(run_dir / "snapshot" / "metadata.json"),
         "holdout_sha256": sha256(holdout_path),
         "training": read_json(run_dir / "training.json"),
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
         "candidate": {"sha256": sha256(candidate_path), "zero_prices": int((candidate_prices == 0).sum()),
                       **candidate_metrics},
-        "reference": {"file": reference_path.name, "sha256": reference_hash,
-                      "zero_prices": int((reference_prices == 0).sum()), **reference_metrics},
         "primary_metric": "rmsle",
-        "candidate_better": better,
+        "missing_experiment": evaluate_missingness(holdout, predict, candidate_metrics["overall"]),
     }
+    if model_id == "catboost":
+        report["feature_importance"] = dict(zip(
+            candidate.feature_names_, map(float, candidate.get_feature_importance(thread_count=threads))
+        ))
+        reference_path = current_path(models_dir)
+        reference_hash = sha256(reference_path)
+        reference = load_compatible_model(reference_path)
+        if sha256(reference_path) != reference_hash:
+            raise RuntimeError("Действующая модель изменилась во время загрузки")
+        reference_prices = predict_prices(reference, holdout, threads)
+        reference_metrics = evaluate_predictions(holdout, reference_prices)
+        report["reference"] = {
+            "file": reference_path.name, "sha256": reference_hash,
+            "zero_prices": int((reference_prices == 0).sum()), **reference_metrics,
+        }
+        report["candidate_better"] = (
+            candidate_metrics["overall"]["rmsle"] < reference_metrics["overall"]["rmsle"]
+        )
     write_json(run_dir / "quality.json", report)
-    LOGGER.info("RMSLE: кандидат %.5f, действующая модель %.5f",
-                candidate_metrics["overall"]["rmsle"], reference_metrics["overall"]["rmsle"])
+    LOGGER.info("%s RMSLE %.5f", model_id, candidate_metrics["overall"]["rmsle"])
+
+
+def evaluate_missingness(holdout, predict, baseline: dict) -> dict:
+    actual = holdout[PRICE].to_numpy()
+    results = {}
+    for rate in RATES:
+        scores = [
+            price_metrics(actual, predict(mask_observed_features(holdout, rate / 100, seed)))
+            for seed in SEEDS
+        ] if rate else [baseline]
+        results[str(rate)] = {
+            "rmsle": float(np.mean([score["rmsle"] for score in scores])),
+            "rmsle_std": float(np.std([score["rmsle"] for score in scores])),
+            "mdape_pct": float(np.mean([score["mdape_pct"] for score in scores])),
+            "mape_pct": float(np.mean([score["mape_pct"] for score in scores])),
+            "repeats": len(scores),
+        }
+    return results
 
 
 def publish_candidate(run_dir: Path, models_dir: Path, publish: bool) -> str:
@@ -167,25 +225,37 @@ def publish_candidate(run_dir: Path, models_dir: Path, publish: bool) -> str:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["collect", "version", "prepare", "train", "evaluate", "publish"])
+    parser.add_argument("stage", choices=["download", "prepare", "train", "evaluate", "metrics", "publish"])
     parser.add_argument("run_dir", type=Path)
-    parser.add_argument("--state-dir", type=Path, default=ROOT / "pipeline-artifacts")
     parser.add_argument("--models-dir", type=Path, default=ROOT / "backend" / "models")
-    parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--model", choices=MODEL_IDS, default="catboost")
+    parser.add_argument("--run-id")
+    parser.add_argument("--snapshot-id")
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
 
-    if args.stage == "collect":
-        collect_snapshot(args.run_dir, args.archive)
-    elif args.stage == "version":
-        version_snapshot(args.run_dir, args.state_dir)
+    if args.stage == "download":
+        from ml.yt_store import download_training_snapshots
+
+        snapshot_ids = download_training_snapshots(args.snapshot_id, args.run_dir)
+        write_json(args.run_dir / "dataset.json", {
+            "snapshot_id": args.snapshot_id or snapshot_ids[-1], "snapshot_ids": snapshot_ids,
+        })
     elif args.stage == "prepare":
         prepare_dataset(args.run_dir)
     elif args.stage == "train":
-        train_candidate(args.run_dir)
+        train_model(args.run_dir, args.model)
     elif args.stage == "evaluate":
-        evaluate_candidate(args.run_dir, args.models_dir)
+        evaluate_model(args.run_dir, args.models_dir, args.model)
+    elif args.stage == "metrics":
+        from ml.metrics_store import publish_metrics
+
+        if not args.run_id:
+            parser.error("metrics requires --run-id")
+        publish_metrics(args.model, args.run_id, read_json(args.run_dir / "quality.json"))
     elif args.stage == "publish":
+        if args.model != "catboost":
+            parser.error("publish only supports catboost")
         outcome = publish_candidate(args.run_dir, args.models_dir, args.publish)
         write_json(args.run_dir / "deployment.json", {"status": outcome})
         LOGGER.info("Результат публикации: %s", outcome)

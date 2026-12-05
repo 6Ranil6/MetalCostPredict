@@ -1,11 +1,12 @@
 from base import Parser
-from GoogleParser import GoogleParser
+from GoogleParser import GoogleParser, SOURCE_LIST, price_list_urls
 
 import aiohttp
 import asyncio
 import aiolimiter
 from bs4 import BeautifulSoup
 
+import json
 import os
 import re
 import pandas as pd
@@ -112,17 +113,14 @@ class ParserSite_23MET(Parser):
             None
         """
 
-        google_searcher = GoogleParser(query_for_browser="site:23met.ru прайс-лист")
         if with_update_sites_info:
-            await google_searcher.run(num=num, start=start, stop=stop)
+            urls = await asyncio.to_thread(GoogleParser.refresh_saved_price_lists, num, start, stop)
         else:
-            await google_searcher.parsing()
-
-        urls = google_searcher.get_urls()
+            urls = price_list_urls(json.loads(SOURCE_LIST.read_text(encoding="utf-8")))
 
         async with aiohttp.ClientSession() as session:
             tasks = []
-            for url in urls:
+            for url in urls.values():
                 task = asyncio.create_task(
                     self.__process_single_url_with_limiter(
                         session=session, url=url, accept=accept
@@ -148,6 +146,18 @@ class ParserSite_23MET(Parser):
                 columns.append(name if occurrence == 1 else f"{name} [{occurrence}]")
         return columns
 
+    def _price_tables(self, soup: BeautifulSoup, expand_prices: bool):
+        for table in soup.find_all("table", "tablesorter"):
+            header, body = table.find("thead"), table.find("tbody")
+            if header is None or body is None:
+                continue
+            columns = self._table_columns(header, expand_prices)
+            if "Наименование" not in columns or len(columns) != len(set(columns)):
+                continue
+            if expand_prices and not any(column.startswith("Цена, ") for column in columns):
+                continue
+            yield columns, body
+
     async def __get_one_site_unique_columns_name(
         self, file_path: str, expand_prices: bool = False
     ) -> Union[None, set]:
@@ -164,12 +174,8 @@ class ParserSite_23MET(Parser):
         unique_column_names = set()
         if self.__checking(html):
             soup = BeautifulSoup(html, "lxml")
-            tables = soup.find_all("table", "tablesorter")
-            for table in tables:
-                header = table.find("thead")
-                if header is None:
-                    continue
-                unique_column_names.update(self._table_columns(header, expand_prices))
+            for columns, _ in self._price_tables(soup, expand_prices):
+                unique_column_names.update(columns)
             return unique_column_names
         else:
             return None
@@ -220,15 +226,7 @@ class ParserSite_23MET(Parser):
 
         if self.__checking(html):
             soup = BeautifulSoup(html, "lxml")
-            tables = soup.find_all("table", "tablesorter")
-
-            for table in tables:
-                header, body = table.find("thead"), table.find("tbody")
-                if header is None or body is None:
-                    continue
-                columns_name = self._table_columns(header, expand_prices)
-                if not columns_name or len(columns_name) != len(set(columns_name)):
-                    continue
+            for columns_name, body in self._price_tables(soup, expand_prices):
                 trS_in_tbody = body.find_all("tr")
                 for tr_in_tbody in trS_in_tbody:
                     tdS_in_tbody = tr_in_tbody.find_all("td")
@@ -243,7 +241,7 @@ class ParserSite_23MET(Parser):
                     for unique_column_name in self.__unique_columns_name:
                         if unique_column_name not in columns_name:
                             data[unique_column_name].append(None)
-            return data
+            return data if data.get("Наименование") else None
 
         else:
             return None

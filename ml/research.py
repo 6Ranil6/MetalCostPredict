@@ -9,72 +9,23 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import GroupKFold
-from sklearn.preprocessing import TargetEncoder
-from threadpoolctl import threadpool_limits
 
-from config import CAT_FEATURES, IMPORTANT_FEATURES, NUMERIC_FEATURES
+from config import CAT_FEATURES, IMPORTANT_FEATURES
 from model import predict_prices
+from ml.model_methods import (
+    LINEAR_PARAMS, MASK_FEATURES, MLP_PARAMS, RATES, SEEDS,
+    fit_median, fit_tabular_regression, mask_observed_features, missing_mask,
+    predict_median, predict_tabular,
+)
 from ml.price_data import (
     PRICE, UNIT, catboost_parameters, evaluate_predictions, load_offers,
     price_metrics, product_groups, sha256,
 )
 
 
-MODELS = ("Медиана", "HistGradientBoosting", "CatBoost")
-RATES = (0, 10, 30, 50)
-SEEDS = (42, 43, 44, 45, 46)
-MASK_FEATURES = (
-    "Размер_A", "Размер_B", "Размер_C", "Толщина", "Максимальная_длина",
-    "Основная_марка", "Номер_стандарта",
-)
-MISSING_CATEGORIES = {"отсутствует", "не указан"}
-HIST_PARAMS = {
-    "max_iter": 350, "learning_rate": 0.08, "max_leaf_nodes": 31,
-    "early_stopping": False, "random_state": 42,
-}
-
-
-def median_predictions(train: pd.DataFrame, test: pd.DataFrame) -> np.ndarray:
-    keys = [UNIT, "Наименование"]
-    by_product = train.groupby(keys)[PRICE].median()
-    by_unit = train.groupby(UNIT)[PRICE].median()
-    estimates = by_product.reindex(pd.MultiIndex.from_frame(test[keys])).to_numpy()
-    return (
-        pd.Series(estimates, index=test.index)
-        .fillna(test[UNIT].map(by_unit))
-        .fillna(train[PRICE].median())
-        .to_numpy()
-    )
-
-
-def histogram_predictions(
-    train: pd.DataFrame, test: pd.DataFrame, target: pd.Series
-) -> np.ndarray:
-    inner_splits = list(GroupKFold(n_splits=5).split(train, groups=product_groups(train)))
-    encoder = TargetEncoder(target_type="continuous", cv=inner_splits)
-    train_encoded = encoder.fit_transform(train[CAT_FEATURES], target)
-    test_encoded = encoder.transform(test[CAT_FEATURES])
-    train_features = np.column_stack([train[NUMERIC_FEATURES], train_encoded])
-    test_features = np.column_stack([test[NUMERIC_FEATURES], test_encoded])
-    model = HistGradientBoostingRegressor(**HIST_PARAMS).fit(train_features, target)
-    return np.expm1(model.predict(test_features))
-
-
-def missing_mask(values: pd.Series) -> pd.Series:
-    if values.name in NUMERIC_FEATURES:
-        return values.isna()
-    return values.str.lower().isin(MISSING_CATEGORIES)
-
-
-def mask_observed_features(test: pd.DataFrame, rate: float, seed: int) -> pd.DataFrame:
-    masked = test.copy()
-    rng = np.random.default_rng(seed)
-    for feature in MASK_FEATURES:
-        selected = ~missing_mask(test[feature]) & (rng.random(len(test)) < rate)
-        masked.loc[selected, feature] = np.nan if feature in NUMERIC_FEATURES else "отсутствует"
-    return masked
+TABULAR_MODELS = {"Линейная регрессия": "linear_regression", "MLP": "mlp"}
+MODELS = ("Медиана", "CatBoost", *TABULAR_MODELS)
 
 
 def run_experiments(dataset: Path) -> dict:
@@ -92,9 +43,10 @@ def run_experiments(dataset: Path) -> dict:
     ):
         train, test = offers.iloc[train_index], offers.iloc[test_index]
         target = np.log1p(train[PRICE])
-        predictions["Медиана"][test_index] = median_predictions(train, test)
-        with threadpool_limits(limits=parameters["thread_count"]):
-            predictions["HistGradientBoosting"][test_index] = histogram_predictions(train, test, target)
+        predictions["Медиана"][test_index] = predict_median(fit_median(train), test)
+        for name, model_id in TABULAR_MODELS.items():
+            fitted = fit_tabular_regression(train, model_id, parameters["thread_count"])
+            predictions[name][test_index] = predict_tabular(fitted, test, parameters["thread_count"])
 
         model = CatBoostRegressor(**parameters)
         model.fit(train[IMPORTANT_FEATURES], target, cat_features=CAT_FEATURES)
@@ -127,6 +79,7 @@ def run_experiments(dataset: Path) -> dict:
             "rmsle_std": float(np.std([score["rmsle"] for score in scores])),
             "mdape_pct": float(np.mean([score["mdape_pct"] for score in scores])),
         }
+    results["CatBoost"]["missing_experiment"] = missingness
 
     return {
         "dataset": {
@@ -135,11 +88,11 @@ def run_experiments(dataset: Path) -> dict:
             "missing_pct": {feature: 100 * missing_mask(offers[feature]).mean()
                             for feature in IMPORTANT_FEATURES},
         },
-        "parameters": {"catboost": parameters, "histogram": HIST_PARAMS, "mask_seeds": SEEDS,
+        "parameters": {"catboost": parameters, "linear_regression": LINEAR_PARAMS,
+                       "mlp": MLP_PARAMS, "mask_seeds": SEEDS,
                        "mask_features": MASK_FEATURES, "scikit_learn_version": sklearn.__version__},
         "models": results,
         "folds": folds,
-        "missing_experiment": missingness,
         "catboost_importance": dict(zip(IMPORTANT_FEATURES, np.mean(importances, axis=0))),
     }
 
@@ -149,8 +102,9 @@ def plot_results(result: dict, output: Path) -> None:
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    palette = ["#627583", "#216873", "#9b5a37", "#6d5297"]
     errors = [result["models"][name]["overall"]["rmsle"] for name in MODELS]
-    axes[0].barh(MODELS[::-1], errors[::-1], color=["#196674", "#508d98", "#8ca7ad"])
+    axes[0].barh(MODELS[::-1], errors[::-1], color=palette[::-1])
     axes[0].set_xlabel("RMSLE")
     axes[0].set_title("Сравнение моделей")
     for index, error in enumerate(errors[::-1]):
@@ -158,15 +112,20 @@ def plot_results(result: dict, output: Path) -> None:
                          xytext=(5, 0), textcoords="offset points", va="center")
     axes[0].set_xlim(0, max(errors) * 1.2)
 
-    scores = [result["missing_experiment"][str(rate)] for rate in RATES]
-    axes[1].errorbar(RATES, [score["rmsle"] for score in scores],
-                     yerr=[score["rmsle_std"] for score in scores],
-                     marker="o", capsize=4, color="#196674")
+    for name, color in zip(MODELS, palette):
+        experiment = result["models"][name].get("missing_experiment")
+        if experiment is None:
+            continue
+        scores = [experiment[str(rate)] for rate in RATES]
+        axes[1].errorbar(RATES, [score["rmsle"] for score in scores],
+                         yerr=[score["rmsle_std"] for score in scores],
+                         marker="o", capsize=3, color=color, label=name)
     axes[1].set_xticks(RATES)
     axes[1].set_xlabel("Дополнительно скрытые значения, %")
     axes[1].set_ylabel("RMSLE")
-    axes[1].set_title("Влияние пропусков на CatBoost")
+    axes[1].set_title("Влияние пропусков")
     axes[1].grid(axis="y", alpha=0.25)
+    axes[1].legend(fontsize=8, frameon=False)
     fig.savefig(output, dpi=180)
     plt.close(fig)
 
@@ -174,7 +133,7 @@ def plot_results(result: dict, output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=Path("ml/data/preprocessing_result.csv"))
-    parser.add_argument("--output", type=Path, default=Path("ml/research_results.json"))
+    parser.add_argument("--output", type=Path, default=Path("ml/research_cross_validation.json"))
     args = parser.parse_args()
     result = run_experiments(args.dataset)
     args.output.parent.mkdir(parents=True, exist_ok=True)

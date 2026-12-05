@@ -26,7 +26,15 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def load_offers(path: Path) -> pd.DataFrame:
+def validate_snapshot(snapshot: Path) -> dict:
+    csv_path = snapshot / "data.csv"
+    metadata = json.loads((snapshot / "metadata.json").read_text(encoding="utf-8"))
+    if sha256(csv_path) != metadata["sha256"]:
+        raise ValueError("Контрольная сумма снимка не совпала")
+    return metadata
+
+
+def load_offers(path: Path, *, include_unpriced: bool = False) -> pd.DataFrame:
     offers = pd.read_csv(
         path, dtype={feature: "string" for feature in CAT_FEATURES}, low_memory=False
     )
@@ -35,13 +43,11 @@ def load_offers(path: Path) -> pd.DataFrame:
 
     prepare_input_data(offers)
     offers[PRICE] = pd.to_numeric(offers[PRICE], errors="coerce")
-    valid = (
-        np.isfinite(offers[PRICE])
-        & offers[PRICE].gt(0)
-        & offers[UNIT].isin(KNOWN_UNITS)
-        & offers["Наименование"].ne("отсутствует")
-    )
-    return offers.loc[valid, OFFER_COLUMNS].drop_duplicates(ignore_index=True)
+    valid = offers[UNIT].isin(KNOWN_UNITS) & offers["Наименование"].ne("отсутствует")
+    if include_unpriced:
+        return offers.loc[valid, OFFER_COLUMNS]
+    priced = np.isfinite(offers[PRICE]) & offers[PRICE].gt(0)
+    return offers.loc[valid & priced, OFFER_COLUMNS].drop_duplicates(ignore_index=True)
 
 
 def product_groups(offers: pd.DataFrame) -> pd.Series:

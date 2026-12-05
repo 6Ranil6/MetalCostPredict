@@ -5,7 +5,7 @@ from pathlib import Path
 from parser_23MET import ParserSite_23MET
 from proxyParser import ParserProxyLib
 from preProcessor import PreProcessor
-from update_config import change_update_config_json
+from update_config import update_credits
 import warnings
 
 
@@ -20,7 +20,7 @@ async def main(with_proxy=False):
     script_dir = Path(__file__).parent.resolve()
     os.chdir(script_dir)
 
-    change_update_config_json(os.path.join(os.getcwd(), "config.json"))
+    update_credits()
 
     if with_proxy:
         proxy = ParserProxyLib(max_rate=100, time_period=1)
