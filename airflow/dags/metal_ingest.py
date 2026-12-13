@@ -17,6 +17,12 @@ from metal_tasks import LOCAL_START_DATE, PRICE_SNAPSHOT, TASK_TIMEOUT, run_comm
     is_paused_upon_creation=True,
     params={
         "archive_mode": Param(False, type="boolean", description="Загрузить архивный CSV"),
+        "run_finetune": Param(
+            False,
+            type="boolean",
+            title="Запустить дообучение моделей",
+            description="При ручном запуске передать свежий снимок четырём DAG дообучения. Для архива не действует.",
+        ),
         "refresh_sources": Param(
             True,
             type="boolean",
@@ -47,8 +53,12 @@ def metal_ingest():
     @task(outlets=[PRICE_SNAPSHOT])
     def notify_finetune(snapshot_id):
         context = get_current_context()
-        if context["dag_run"].run_type != "scheduled" or context["params"]["archive_mode"]:
-            raise AirflowSkipException("Для ручного запуска дообучение не запланировано")
+        params = context["params"]
+        run_type = context["dag_run"].run_type
+        if params["archive_mode"]:
+            raise AirflowSkipException("Архивные данные не используются для дообучения")
+        if run_type != "scheduled" and not (run_type == "manual" and params["run_finetune"]):
+            raise AirflowSkipException("Дообучение выключено для этого запуска")
         yield Metadata(PRICE_SNAPSHOT, {"snapshot_id": snapshot_id})
 
     snapshot = store_in_ytsaurus()
