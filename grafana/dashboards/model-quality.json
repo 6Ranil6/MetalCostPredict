@@ -21,18 +21,7 @@
           "uid": "metal-metrics"
         },
         "refresh": 1,
-        "query": "SELECT snapshot_id FROM model_quality WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp') GROUP BY snapshot_id ORDER BY max(evaluated_at) DESC"
-      },
-      {
-        "name": "price_unit",
-        "label": "Единица цены",
-        "type": "query",
-        "datasource": {
-          "type": "postgres",
-          "uid": "metal-metrics"
-        },
-        "refresh": 1,
-        "query": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n)\nSELECT DISTINCT unit\nFROM latest\nCROSS JOIN LATERAL jsonb_object_keys(report#>'{candidate,by_unit}') AS units(unit)\nORDER BY unit"
+        "query": "SELECT snapshot_id AS __text,\n       snapshot_id AS __value\nFROM (SELECT CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END AS snapshot_id, model_id FROM model_quality) AS snapshots\nWHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\nGROUP BY snapshot_id\nORDER BY __text DESC"
       }
     ]
   },
@@ -232,7 +221,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,overall}' AS metrics, holdout_sha256 FROM latest\n    UNION ALL\n    SELECT 'catboost_reference', report#>'{reference,overall}', holdout_sha256\n    FROM latest\n    WHERE model_id = 'catboost'\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\",\n       left(holdout_sha256, 12) AS \"Хеш выборки\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,overall}' AS metrics, holdout_sha256 FROM latest\n    UNION ALL\n    SELECT 'catboost_reference', report#>'{reference,overall}', holdout_sha256\n    FROM latest\n    WHERE model_id = 'catboost'\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\",\n       left(holdout_sha256, 12) AS \"Хеш выборки\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "pluginVersion": "12.0.2",
@@ -445,7 +434,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,overall}' AS metrics, holdout_sha256 FROM latest\n    UNION ALL\n    SELECT 'catboost_reference', report#>'{reference,overall}', holdout_sha256\n    FROM latest\n    WHERE model_id = 'catboost'\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\",\n       left(holdout_sha256, 12) AS \"Хеш выборки\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,overall}' AS metrics, holdout_sha256 FROM latest\n    UNION ALL\n    SELECT 'catboost_reference', report#>'{reference,overall}', holdout_sha256\n    FROM latest\n    WHERE model_id = 'catboost'\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\",\n       left(holdout_sha256, 12) AS \"Хеш выборки\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "pluginVersion": "12.0.2",
@@ -466,7 +455,7 @@
     {
       "id": 2,
       "type": "xychart",
-      "title": "RMSLE и MdAPE · $price_unit",
+      "title": "RMSLE и MdAPE (р./кг)",
       "datasource": {
         "type": "postgres",
         "uid": "metal-metrics"
@@ -627,7 +616,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->${price_unit:sqlstring} AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./кг' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "pluginVersion": "12.0.2",
@@ -648,7 +637,7 @@
     {
       "id": 6,
       "type": "xychart",
-      "title": "RMSLE и MAPE · $price_unit",
+      "title": "RMSLE и MAPE (р./кг)",
       "datasource": {
         "type": "postgres",
         "uid": "metal-metrics"
@@ -814,7 +803,1487 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->${price_unit:sqlstring} AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./кг' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "description": "Ось MAPE использует симметричную логарифмическую шкалу, чтобы были видны и малые значения, и выбросы.",
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "xychart",
+      "title": "RMSLE и MdAPE (р./т)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MdAPE"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MdAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./т' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "xychart",
+      "title": "RMSLE и MAPE (р./т)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MAPE",
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./т' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "description": "Ось MAPE использует симметричную логарифмическую шкалу, чтобы были видны и малые значения, и выбросы.",
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "xychart",
+      "title": "RMSLE и MdAPE (р./пог.м)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MdAPE"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MdAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./пог.м' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "xychart",
+      "title": "RMSLE и MAPE (р./пог.м)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MAPE",
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./пог.м' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "description": "Ось MAPE использует симметричную логарифмическую шкалу, чтобы были видны и малые значения, и выбросы.",
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "xychart",
+      "title": "RMSLE и MdAPE (р./м2)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MdAPE"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MdAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./м2' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "xychart",
+      "title": "RMSLE и MAPE (р./м2)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MAPE",
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./м2' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "description": "Ось MAPE использует симметричную логарифмическую шкалу, чтобы были видны и малые значения, и выбросы.",
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "xychart",
+      "title": "RMSLE и MdAPE (р./шт.)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MdAPE"
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MdAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MdAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./шт.' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mdape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
+        }
+      ],
+      "pluginVersion": "12.0.2",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "model"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "xychart",
+      "title": "RMSLE и MAPE (р./шт.)",
+      "datasource": {
+        "type": "postgres",
+        "uid": "metal-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 45,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "show": "points",
+            "pointSize": {
+              "fixed": 9
+            },
+            "fillOpacity": 85,
+            "axisLabel": "MAPE",
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 1
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RMSLE"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "RMSLE"
+              },
+              {
+                "id": "custom.scaleDistribution",
+                "value": {
+                  "type": "linear"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE CatBoost"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Медиана"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE Линейная регрессия"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MAPE MLP"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Наблюдений"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mapping": "auto",
+        "series": [
+          {
+            "x": {
+              "matcher": {
+                "id": "byName",
+                "options": "RMSLE"
+              }
+            },
+            "y": {
+              "matcher": {
+                "id": "byName",
+                "options": "MAPE"
+              }
+            }
+          }
+        ],
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "metal-metrics"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n),\nscores AS (\n    SELECT model_id, report#>'{candidate,by_unit}'->'р./шт.' AS metrics\n    FROM latest\n)\nSELECT (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       (metrics->>'mape_pct')::double precision AS \"MAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rows')::integer AS \"Наблюдений\"\nFROM scores\nWHERE metrics->>'mape_pct' IS NOT NULL AND (metrics->>'rmsle')::double precision IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "description": "Ось MAPE использует симметричную логарифмическую шкалу, чтобы были видны и малые значения, и выбросы.",
@@ -836,14 +2305,14 @@
     {
       "id": 3,
       "type": "xychart",
-      "title": "Устойчивость к пропускам · RMSLE",
+      "title": "Устойчивость к пропускам (RMSLE)",
       "datasource": {
         "type": "postgres",
         "uid": "metal-metrics"
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 54,
         "w": 12,
         "h": 9
       },
@@ -1013,7 +2482,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n)\nSELECT rate::integer AS \"Скрыто значений\",\n       (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rmsle_std')::double precision AS \"Ст. отклонение RMSLE\",\n       (metrics->>'repeats')::integer AS \"Повторов\"\nFROM latest\nCROSS JOIN LATERAL jsonb_each(report->'missing_experiment') AS experiment(rate, metrics)\nWHERE metrics->>'rmsle' IS NOT NULL AND rate::integer IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n)\nSELECT rate::integer AS \"Скрыто значений\",\n       (metrics->>'rmsle')::double precision AS \"RMSLE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rmsle_std')::double precision AS \"Ст. отклонение RMSLE\",\n       (metrics->>'repeats')::integer AS \"Повторов\"\nFROM latest\nCROSS JOIN LATERAL jsonb_each(report->'missing_experiment') AS experiment(rate, metrics)\nWHERE metrics->>'rmsle' IS NOT NULL AND rate::integer IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "pluginVersion": "12.0.2",
@@ -1034,14 +2503,14 @@
     {
       "id": 7,
       "type": "xychart",
-      "title": "Устойчивость к пропускам · MdAPE",
+      "title": "Устойчивость к пропускам (MdAPE)",
       "datasource": {
         "type": "postgres",
         "uid": "metal-metrics"
       },
       "gridPos": {
         "x": 12,
-        "y": 18,
+        "y": 54,
         "w": 12,
         "h": 9
       },
@@ -1211,7 +2680,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND snapshot_id = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n)\nSELECT rate::integer AS \"Скрыто значений\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rmsle_std')::double precision AS \"Ст. отклонение RMSLE\",\n       (metrics->>'repeats')::integer AS \"Повторов\"\nFROM latest\nCROSS JOIN LATERAL jsonb_each(report->'missing_experiment') AS experiment(rate, metrics)\nWHERE metrics->>'mdape_pct' IS NOT NULL AND rate::integer IS NOT NULL\nORDER BY model_id, 1"
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (model_id) model_id, holdout_sha256, report\n    FROM model_quality\n    WHERE model_id IN ('catboost', 'median', 'linear_regression', 'mlp')\n      AND CASE WHEN snapshot_id = '390e49249646f28ddcb19684' THEN '2026-11-27T22-10-42' ELSE snapshot_id END = ${snapshot:sqlstring}\n    ORDER BY model_id, evaluated_at DESC, run_id DESC\n)\nSELECT rate::integer AS \"Скрыто значений\",\n       (metrics->>'mdape_pct')::double precision AS \"MdAPE\",\n       CASE model_id\n           WHEN 'catboost' THEN 'CatBoost'\n           WHEN 'median' THEN 'Медиана'\n           WHEN 'linear_regression' THEN 'Линейная регрессия'\n           WHEN 'mlp' THEN 'MLP'\n           WHEN 'catboost_reference' THEN 'CatBoost (действующая)'\n       END AS model,\n       (metrics->>'rmsle_std')::double precision AS \"Ст. отклонение RMSLE\",\n       (metrics->>'repeats')::integer AS \"Повторов\"\nFROM latest\nCROSS JOIN LATERAL jsonb_each(report->'missing_experiment') AS experiment(rate, metrics)\nWHERE metrics->>'mdape_pct' IS NOT NULL AND rate::integer IS NOT NULL\nORDER BY model_id, 1"
         }
       ],
       "pluginVersion": "12.0.2",
@@ -1239,7 +2708,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 63,
         "w": 24,
         "h": 9
       },

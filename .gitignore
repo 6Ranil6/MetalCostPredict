@@ -36,3 +36,5 @@ __pycache__/
 /backend/models/model.active.cb
 /backend/models/.publish.lock
 /backend/models/.catboost-*
+/backend/models/*.joblib
+/backend/models/.candidate-*

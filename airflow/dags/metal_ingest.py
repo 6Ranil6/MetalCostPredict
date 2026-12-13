@@ -2,6 +2,7 @@
 
 import os
 
+from airflow.sdk.exceptions import AirflowSkipException
 from airflow.sdk import Metadata, Param, dag, get_current_context, task
 
 from metal_tasks import LOCAL_START_DATE, PRICE_SNAPSHOT, TASK_TIMEOUT, run_command
@@ -35,15 +36,24 @@ def metal_ingest():
             options.append("--saved-links")
         run_command("ml.ingest", "collect", *options)
 
-    @task(outlets=[PRICE_SNAPSHOT], execution_timeout=TASK_TIMEOUT)
+    @task(execution_timeout=TASK_TIMEOUT)
     def store_in_ytsaurus():
         snapshot_id = run_command("ml.ingest", "store", capture_output=True)
         if not snapshot_id:
             raise RuntimeError("YTsaurus не вернул идентификатор снимка")
         print(f"Снимок YTsaurus: {snapshot_id}", flush=True)
+        return snapshot_id
+
+    @task(outlets=[PRICE_SNAPSHOT])
+    def notify_finetune(snapshot_id):
+        context = get_current_context()
+        if context["dag_run"].run_type != "scheduled" or context["params"]["archive_mode"]:
+            raise AirflowSkipException("Для ручного запуска дообучение не запланировано")
         yield Metadata(PRICE_SNAPSHOT, {"snapshot_id": snapshot_id})
 
-    collect_snapshot() >> store_in_ytsaurus()
+    snapshot = store_in_ytsaurus()
+    collect_snapshot() >> snapshot
+    notify_finetune(snapshot)
 
 
 metal_ingest()

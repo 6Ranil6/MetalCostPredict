@@ -18,7 +18,12 @@ from ml.price_data import OFFER_COLUMNS, load_offers, validate_snapshot
 def yt_client() -> YtClient:
     return YtClient(
         proxy=os.getenv("METAL_YT_PROXY", "localhost:8000"),
-        config={"proxy": {"enable_proxy_discovery": False}},
+        config={
+            "proxy": {"enable_proxy_discovery": False},
+            # Снимки неизменяемы, а SHA-256 проверяется перед подготовкой.
+            # Чтение CSV не требует отдельной транзакции и блокировки.
+            "read_retries": {"create_transaction_and_take_snapshot_lock": False},
+        },
     )
 
 
@@ -106,35 +111,6 @@ def upload_snapshot(snapshot: Path, run_key: str) -> str:
         snapshot_id = publish_dated_snapshot(client, path)
         client.link(snapshot_path(snapshot_id), path)
         return snapshot_id
-
-
-def download_training_snapshots(snapshot_id: str | None, run_dir: Path) -> list[str]:
-    """Скачивает все снимки, при заданном ID — по этот снимок включительно."""
-    client = yt_client()
-    root = snapshot_directory("snapshots")
-    nodes = client.list(root, attributes=["type", "creation_time"]) if client.exists(root) else []
-    snapshots = sorted(
-        (datetime.fromisoformat(node.attributes["creation_time"]), str(node))
-        for node in nodes
-        if node.attributes["type"] == "map_node"
-    )
-    ids = [name for _, name in snapshots]
-    if not ids:
-        raise ValueError(f"В {root} нет снимков для обучения. Сначала запустите metal_ingest.")
-    anchor_id = snapshot_id or ids[-1]
-    if anchor_id not in ids:
-        path = snapshot_path(anchor_id)
-        if not client.exists(path):
-            path = snapshot_path(anchor_id, directory="snapshot_runs")
-        if client.exists(path):
-            anchor_id = client.get(f"{path}/@path").rsplit("/", 1)[1]
-    if anchor_id not in ids:
-        raise ValueError(f"Снимок {snapshot_id} отсутствует в каталоге {root}")
-    ids = ids[:ids.index(anchor_id) + 1]
-    for name in ids:
-        directory = run_dir / "snapshot" if name == anchor_id else run_dir / "historical_snapshots" / name
-        download_snapshot_files(client, snapshot_path(name), directory)
-    return ids
 
 
 def download_snapshot_files(client: YtClient, path: str, directory: Path) -> None:

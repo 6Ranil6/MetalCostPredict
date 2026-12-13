@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.sparse import issparse
-from yt.yson import YsonUnicode
 
 import model
 import price_snapshot
@@ -329,73 +328,79 @@ def test_holdout_keeps_same_product_together(tmp_path):
     holdout = product_groups(load_offers(tmp_path / "holdout.csv"))
     assert set(train).isdisjoint(holdout)
     assert len(train) + len(holdout) == 2 * len(products)
+    assert not (tmp_path / "finetune.csv").exists()
 
 
-def test_download_uses_earlier_snapshots_and_ignores_aliases(tmp_path, monkeypatch):
-    monkeypatch.setenv("METAL_YT_ROOT", "//home/test-metal")
-    nodes = []
-    for name, day, kind in (("future", 3, "map_node"), ("first", 1, "map_node"),
-                            ("current", 2, "map_node"), ("alias", 1, "link")):
-        node = YsonUnicode(name)
-        node.attributes = {"type": kind, "creation_time": f"2026-12-0{day}T00:00:00Z"}
-        nodes.append(node)
-
-    def resolve(path):
-        assert path == "//home/test-metal/snapshot_runs/alias/@path"
-        return "//home/test-metal/snapshots/current"
-
-    client = SimpleNamespace(
-        exists=lambda path: path in {"//home/test-metal/snapshots", "//home/test-metal/snapshot_runs/alias"},
-        get=resolve,
-        list=lambda path, attributes: nodes,
-        read_file=lambda path: BytesIO(path.encode()),
-    )
+@pytest.mark.parametrize("finetune", [False, True])
+def test_download_only_target_partition(tmp_path, monkeypatch, finetune):
+    client = SimpleNamespace(read_file=lambda path: BytesIO(path.encode()))
     monkeypatch.setattr(yt_store, "yt_client", lambda: client)
-
-    assert yt_store.download_training_snapshots("alias", tmp_path) == ["first", "current"]
-    assert (tmp_path / "historical_snapshots" / "first" / "data.csv").read_text().endswith("first/data.csv")
-    assert (tmp_path / "snapshot" / "data.csv").read_text().endswith("current/data.csv")
-
-    manual = tmp_path / "manual"
-    monkeypatch.setattr(sys, "argv", ["ml.pipeline", "download", str(manual)])
+    args = ["ml.pipeline", "download", str(tmp_path)]
+    expected = "2026-12-13T12-37-50" if finetune else "2026-11-27T22-10-42"
+    if finetune:
+        args.extend(["--finetune", "--snapshot-id", expected])
+    monkeypatch.setattr(sys, "argv", args)
     pipeline.main()
-    assert pipeline.read_json(manual / "dataset.json") == {
-        "snapshot_id": "future", "snapshot_ids": ["first", "current", "future"],
-    }
-    assert (manual / "snapshot" / "data.csv").read_text().endswith("future/data.csv")
+    assert pipeline.read_json(tmp_path / "dataset.json")["snapshot_ids"] == [expected]
+    assert (tmp_path / "snapshot/data.csv").read_text().endswith(expected + "/data.csv")
 
 
-def test_preparation_keeps_latest_offer_across_snapshots(tmp_path):
-    products = np.arange(1, 700)
-    archive = pd.DataFrame({"Наименование": "Труба", "Размер_A": products, UNIT: "р./т", PRICE: products})
+def test_fuzzy_release_example():
+    from ml.release import release_decision
 
-    def write_snapshot(path, rows, collected_at):
-        path.mkdir(parents=True)
-        source = path / "data.csv"
+    def metrics(total, segment):
+        return {"overall": {"rmsle": total}, "by_unit": {"р./м2": {"rmsle": segment}}}
+
+    reference = metrics(.24030, .19303)
+    result = release_decision(metrics(.23615, .19524), reference, [True, True, False, False], .016, .030)
+    assert result["v"] == .6
+    assert result["rules"]["8"]["q"] == pytest.approx(.215, abs=.001)
+    assert result["score"] == pytest.approx(.1087, abs=.002)
+    assert result["decision"] == "release"
+    assert release_decision(metrics(.25, .19), reference, [])["decision"] == "keep"
+    assert release_decision(metrics(.20, .22), reference, [])["decision"] == "keep"
+    assert release_decision(metrics(.239, .20), reference, [])["decision"] == "keep"
+
+
+@pytest.mark.parametrize("name", pipeline.MODEL_IDS)
+def test_update_from_production(tmp_path, monkeypatch, name):
+    models = tmp_path / "models"
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    sizes = np.arange(1, 700)
+    monkeypatch.setattr(pipeline, "catboost_parameters", lambda: dict(
+        thread_count=1, iterations=3, allow_writing_files=False, verbose=False))
+    monkeypatch.setitem(pipeline.MLP_PARAMS, "max_iter", 3)
+    monkeypatch.setattr(pipeline, "RATES", (0,))
+    for update in (False, True):
+        source = snapshot / "data.csv"
+        rows = pd.DataFrame({"Наименование": "Труба", "Размер_A": sizes,
+                             UNIT: "р./т", PRICE: sizes + (1500 if update else 1000)})
+        if update:
+            rows = rows.iloc[:320]
         rows.to_csv(source, index=False)
-        pipeline.write_json(path / "metadata.json", {"collected_at": collected_at, "sha256": sha256(source)})
-
-    write_snapshot(tmp_path / "historical_snapshots" / "archive", archive, None)
-    recent_rows = archive.iloc[[0, 1, 2, 2]].assign(**{PRICE: [200, np.nan, 310, 333]})
-    write_snapshot(tmp_path / "historical_snapshots" / "recent", recent_rows, "2026-12-03T00:00:00Z")
-    anchor_rows = archive.iloc[[0, 1, 2, 3]].assign(**{PRICE: [150, 250, 300, 440]})
-    other_unit = archive.iloc[[0]].assign(**{UNIT: "р./шт.", PRICE: 10})
-    other_term = archive.iloc[[0]].assign(**{"Условие_цены": ">2т", PRICE: 100})
-    anchor_rows = pd.concat([anchor_rows, other_unit, other_term], ignore_index=True)
-    write_snapshot(tmp_path / "snapshot", anchor_rows, "2026-12-02T00:00:00Z")
-    pipeline.write_json(tmp_path / "dataset.json", {
-        "snapshot_id": "anchor", "snapshot_ids": ["archive", "recent", "anchor"],
-    })
-
-    pipeline.prepare_dataset(tmp_path)
-
-    result = pd.concat([load_offers(tmp_path / "train.csv"), load_offers(tmp_path / "holdout.csv")])
-    assert len(result) == len(archive) + 1
-    assert set(result.loc[result["Размер_A"].eq(1), PRICE]) == {10, 100, 200}
-    assert not result["Размер_A"].eq(2).any()
-    assert result.loc[result["Размер_A"].eq(3), PRICE].tolist() == [333]
-    assert result.loc[result["Размер_A"].eq(4), PRICE].tolist() == [440]
-    assert result.loc[result["Размер_A"].eq(699), PRICE].tolist() == [699]
+        pipeline.write_json(snapshot / "metadata.json", {
+            "source": "23met.ru" if update else "legacy_csv", "sha256": sha256(source)})
+        pipeline.write_json(tmp_path / "dataset.json", {
+            "snapshot_id": "current" if update else pipeline.BASE_SNAPSHOT})
+        pipeline.prepare_dataset(tmp_path, update)
+        pipeline.train_model(tmp_path, name, models, update)
+        pipeline.evaluate_model(tmp_path, models, name)
+        report = pipeline.read_json(tmp_path / "quality.json")
+        active = pipeline.active_path(models, name)
+        if not update:
+            assert pipeline.publish_candidate(tmp_path, models, True) == "published"
+            assert active.is_file()
+        else:
+            train = load_offers(tmp_path / "finetune.csv")
+            holdout = load_offers(tmp_path / "holdout.csv")
+            assert len(train) + len(holdout) == len(rows)
+            assert set(product_groups(train)).isdisjoint(product_groups(holdout))
+            assert report["training"]["rows"] == len(train)
+            assert report["training"]["parent_sha256"] == report["reference"]["sha256"] == sha256(active)
+            assert report["candidate"]["sha256"] != sha256(active)
+            assert report["candidate"]["overall"]["rows"] == report["reference"]["overall"]["rows"]
+            assert report["candidate_better"] == (report["release"]["decision"] == "release")
 
 
 @pytest.mark.parametrize("model_id", ["linear_regression", "mlp"])
